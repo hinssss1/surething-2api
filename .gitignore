@@ -1,0 +1,21 @@
+# 凭证与运行时产物，不进版本库
+state.json
+priv.pem
+pub.bin
+cookies.json
+
+# 日志
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 字体缓存（从系统字体生成，不入库）
+fontcache/
+
+# 本地测试产物
+*.png
+sniff_log/

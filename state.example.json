@@ -1,0 +1,6 @@
+{
+  "cookie": "__Secure-better-auth.session_token=<你的 session token>.<签名>; user-timezone=Asia/Shanghai",
+  "project_id": "<你的 project uuid>",
+  "conversation_id": "<你的 conversation uuid>",
+  "saved_at": "2026-01-01 00:00:00"
+}
