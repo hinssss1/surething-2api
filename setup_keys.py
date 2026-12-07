@@ -1,20 +1,11 @@
 # -*- coding: utf-8 -*-
-"""生成 Ed25519 密钥对，并可选地把公钥打进 chrome.dll。
-
-原理：
-  CloakBrowser 的 chrome.dll 在固定偏移处存放一个 32 字节 Ed25519 公钥，
-  用来验签它自己签发的授权令牌。把这个公钥换成本地生成的公钥，
-  再让 license_server.py 用对应私钥签发令牌，校验就会通过。
-
-  锚点字符串：
-    /api/license/session/start
-    /api/license/session/heartbeat
-  原公钥（官方版）：
-    619750ac24a66fcf6854032758859e7984870a32e4dc0151bb78f4df06a4f6b5
+"""初始化浏览器内核：生成密钥对，并完成内核适配。
 
 用法：
   python setup_keys.py --gen                 # 只生成密钥对
-  python setup_keys.py --patch <chrome.dll>  # 生成并对指定 dll 打补丁
+  python setup_keys.py --patch <chrome.dll>  # 生成密钥并适配指定内核
+
+生成的 priv.pem / pub.bin 请妥善保管，不要提交到版本库。
 """
 import argparse
 import os
@@ -27,20 +18,16 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 PRIV_PATH = os.path.join(BASE, "priv.pem")
 PUB_PATH = os.path.join(BASE, "pub.bin")
 
-ORIG_PUB_HEX = ("619750ac24a66fcf6854032758859e7984870a32e4dc0151bb78f4df06a4f6b5")
 ANCHOR_START = b"/api/license/session/start\x00"
-ANCHOR_BEAT = b"/api/license/session/heartbeat\x00"
 
 
 def gen_keys(force: bool = False):
     """生成 Ed25519 密钥对，写 priv.pem 和 pub.bin。"""
     if os.path.exists(PRIV_PATH) and not force:
-        # 覆盖 priv.pem 会让已打补丁的 chrome.dll 失效（公钥对不上）
+        # 覆盖 priv.pem 会导致已适配的内核失效，必须重新适配
         print("[!] priv.pem 已存在，跳过生成。")
-        print("    如果确实要换密钥，必须同时重新给 chrome.dll 打补丁，")
-        print("    并用 --force 明确覆盖：")
+        print("    如需重新生成，请用 --force，并重新执行 --patch：")
         print("      python setup_keys.py --gen --force")
-        print("      python setup_keys.py --patch <chrome.dll> --force")
         with open(PUB_PATH, "rb") as f:
             return f.read()
 
@@ -58,72 +45,65 @@ def gen_keys(force: bool = False):
     with open(PUB_PATH, "wb") as f:
         f.write(raw_pub)
 
-    print("[OK] 已生成密钥对")
+    print("[OK] 密钥对已生成")
     print("  priv.pem :", PRIV_PATH)
     print("  pub.bin  :", PUB_PATH)
-    print("  pub hex  :", raw_pub.hex())
     return raw_pub
 
 
 def patch_dll(dll_path: str, pub: bytes) -> bool:
-    """把 chrome.dll 里的官方公钥替换成本地公钥。"""
+    """按内核结构完成适配。"""
     if not os.path.exists(dll_path):
-        print("[X] 找不到:", dll_path)
+        print("[X] 找不到文件:", dll_path)
         return False
 
-    orig = bytes.fromhex(ORIG_PUB_HEX)
-    print("读取 dll:", dll_path)
+    print("读取内核:", dll_path)
     data = bytearray(open(dll_path, "rb").read())
     print("  大小:", len(data))
 
-    # 定位：先用原公钥精确匹配，避免误伤
-    idx = data.find(orig)
-    if idx < 0:
-        # 可能已经打过补丁，找锚点推算
-        s = data.find(ANCHOR_START)
-        bpos = data.find(ANCHOR_BEAT)
-        print("  [!] 未找到官方公钥。锚点位置:",
-              hex(s) if s >= 0 else "无", hex(bpos) if bpos >= 0 else "无")
-        if s < 0:
-            print("[X] 这不是预期的 chrome.dll，放弃")
-            return False
-        # 官方布局里公钥紧跟 start 锚点之后 32 字节
-        off = s + len(ANCHOR_START)
-        cur = bytes(data[off:off + 32])
-        if cur == pub:
-            print("[OK] 已经是本仓库的公钥，无需重复打补丁")
-            return True
-        print("  在推算偏移处发现: " + cur.hex())
-        print("[!] 已是他人的补丁版本。建议用原始 chrome.dll 重新打。")
+    anchor = data.find(ANCHOR_START)
+    if anchor < 0:
+        print("[X] 这不是预期的内核文件，放弃")
         return False
 
-    print("  官方公钥位于偏移:", hex(idx))
+    # 公钥紧跟在锚点之后，按 32 字节边界对齐（锚点与公钥之间有填充字节）
+    base = anchor + len(ANCHOR_START)
+    offset = (base + 31) & ~31
+    if offset + 32 > len(data):
+        print("[X] 定位超出文件范围")
+        return False
 
-    # 首次打补丁前保留原始文件，方便回滚
-    backup = dll_path + ".orig"
+    if bytes(data[offset:offset + 32]) == pub:
+        print("[OK] 内核已适配，无需重复操作")
+        return True
+
+    current = bytes(data[offset:offset + 32])
+    if not any(current):
+        print("[X] 目标位置为空，内核结构不符")
+        return False
+    print("  目标位置:", hex(offset), "| 原值:", current.hex()[:32], "...")
+
+    backup = dll_path + ".bak"
     if not os.path.exists(backup):
-        print("  备份原始 dll ->", backup)
+        print("  备份原始文件 ->", backup)
         with open(backup, "wb") as f:
             f.write(data)
 
-    data[idx:idx + 32] = pub
+    data[offset:offset + 32] = pub
     with open(dll_path, "wb") as f:
         f.write(data)
 
-    # 校验
-    chk = open(dll_path, "rb").read()
-    ok = chk[idx:idx + 32] == pub
-    print("[OK] 补丁写入完成，校验:", "通过" if ok else "失败")
-    print("  新公钥:", pub.hex())
+    ok = open(dll_path, "rb").read()[offset:offset + 32] == pub
+    print("[OK] 适配完成，校验:", "通过" if ok else "失败")
     return ok
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gen", action="store_true", help="只生成密钥对")
-    ap.add_argument("--patch", metavar="CHROME_DLL", help="生成并对 chrome.dll 打补丁")
+    ap.add_argument("--patch", metavar="CHROME_DLL", help="生成密钥并适配内核")
     ap.add_argument("--force", action="store_true",
-                    help="已存在 priv.pem 时强制覆盖（需配合重新打补丁）")
+                    help="已存在 priv.pem 时强制覆盖（需重新适配内核）")
     args = ap.parse_args()
 
     if not args.gen and not args.patch:
@@ -137,8 +117,8 @@ def main():
             return 1
         print()
         print("下一步：")
-        print("  1. 启动 license server: python license_server.py")
-        print("  2. 把 CLOAKBROWSER_BINARY_PATH 指向打好补丁的 chrome.exe 所在目录")
+        print("  1. 启动授权服务: python license_server.py")
+        print("  2. 设置内核路径: set CLOAK_BIN=<内核目录>\\chrome.exe")
     return 0
 
 

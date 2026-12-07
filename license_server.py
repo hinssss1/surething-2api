@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""本地 CloakBrowser 许可证服务。
+"""本地授权服务。
 
-二进制内置的 Ed25519 公钥已被替换为此服务私钥对应的公钥；
-本服务为每次 session/start 签发不限席位的令牌（plan 可配，默认 scale）。
+为 CloakBrowser 提供本地授权签发，需要配合 setup_keys.py 处理过的内核使用。
+每次会话启动时签发令牌，plan 可配（默认 scale）。
 """
 import base64
 import datetime

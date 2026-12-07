@@ -153,7 +153,7 @@ def _install(context) -> None:
 def launch_with_cjk(disable: bool = False, **kwargs):
     """启动浏览器，所有页面自动带中文字体。
 
-    disable=True 时跳过字体注入（抓包、调试时用，避免性能干扰）。
+    disable=True 时跳过字体注入（调试时用，避免性能干扰）。
     """
     browser = launch(**kwargs)
     if disable or os.environ.get("CLOAK_NO_CJK") == "1":
